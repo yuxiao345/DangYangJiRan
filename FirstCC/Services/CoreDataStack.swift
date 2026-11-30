@@ -219,7 +219,31 @@ final class CoreDataStack {
         DiagnosticLog.log("CoreDataStack: init complete (stores not loaded yet)")
     }
 
+    /// 在途的 store 加载任务。App 与 App Intent 可能同时调用，必须复用同一份，
+    /// 否则 `loadPersistentStores` 会被并发触发两次。
+    private var loadStoresTask: Task<Void, Error>?
+
     func loadStores() async throws {
+        if let loadStoresTask {
+            try await loadStoresTask.value
+            return
+        }
+
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            try await self.performLoadStores()
+        }
+        loadStoresTask = task
+
+        do {
+            try await task.value
+        } catch {
+            loadStoresTask = nil
+            throw error
+        }
+    }
+
+    private func performLoadStores() async throws {
         DiagnosticLog.log("CoreDataStack: loadStores begin")
         let expectedCount = container.persistentStoreDescriptions.count
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in

@@ -1,6 +1,12 @@
 import AppIntents
 import CoreData
 
+// P0：普通 App Intents（快捷指令 / Spotlight / 经典 Siri 短语）。
+// 不包含 iOS 27.3 的 Siri AI 预览能力。
+//
+// 冷启动约定：系统为 Intent 后台拉起 App 时，SwiftUI 场景可能不渲染，
+// 所以这里一律先 `await AppContainer.bootstrapForIntent()`，不依赖 `.task`。
+
 // MARK: - AppEntity Conformance
 
 // MARK: Ledger
@@ -20,20 +26,39 @@ struct LedgerEntity: AppEntity {
 
 struct LedgerEntityQuery: EntityStringQuery {
     func entities(for identifiers: [UUID]) async throws -> [LedgerEntity] {
-        guard let container = AppContainer.shared else { return [] }
-        let context = container.viewContext
-        let request = NSFetchRequest<Ledger>(entityName: "Ledger")
-        request.predicate = NSPredicate(format: "id IN %@", identifiers)
-        let results = try context.fetch(request)
-        return results.map { LedgerEntity(id: $0.id, name: $0.name) }
+        let container = await AppContainer.bootstrapForIntent()
+        return await Self.fetch(
+            container: container,
+            predicate: NSPredicate(format: "id IN %@", identifiers),
+            limit: 0
+        )
     }
 
-    func suggestedEntities(phase: EntityQueryPhase) async throws -> [LedgerEntity] {
-        guard let container = AppContainer.shared else { return [] }
-        let context = container.viewContext
+    func entities(matching string: String) async throws -> [LedgerEntity] {
+        let container = await AppContainer.bootstrapForIntent()
+        return await Self.fetch(
+            container: container,
+            predicate: NSPredicate(format: "name CONTAINS[cd] %@", string),
+            limit: 10
+        )
+    }
+
+    func suggestedEntities() async throws -> [LedgerEntity] {
+        let container = await AppContainer.bootstrapForIntent()
+        return await Self.fetch(container: container, predicate: nil, limit: 10)
+    }
+
+    @MainActor
+    private static func fetch(
+        container: AppContainer,
+        predicate: NSPredicate?,
+        limit: Int
+    ) -> [LedgerEntity] {
         let request = NSFetchRequest<Ledger>(entityName: "Ledger")
-        request.fetchLimit = 10
-        let results = try context.fetch(request)
+        request.predicate = predicate
+        request.sortDescriptors = [NSSortDescriptor(key: "createdAt", ascending: true)]
+        if limit > 0 { request.fetchLimit = limit }
+        let results = (try? container.viewContext.fetch(request)) ?? []
         return results.map { LedgerEntity(id: $0.id, name: $0.name) }
     }
 }
@@ -56,23 +81,49 @@ struct AccountEntity: AppEntity {
 
 struct AccountEntityQuery: EntityStringQuery {
     func entities(for identifiers: [UUID]) async throws -> [AccountEntity] {
-        guard let container = AppContainer.shared else { return [] }
-        let context = container.viewContext
-        let request = NSFetchRequest<Account>(entityName: "Account")
-        request.predicate = NSPredicate(format: "id IN %@ AND isArchived == NO", identifiers)
-        let results = try context.fetch(request)
-        return results.map { AccountEntity(id: $0.id, name: $0.name, accountType: $0.typeDisplayName) }
+        let container = await AppContainer.bootstrapForIntent()
+        return await Self.fetch(
+            container: container,
+            predicate: NSPredicate(format: "id IN %@ AND isArchived == NO", identifiers),
+            limit: 0
+        )
     }
 
-    func suggestedEntities(phase: EntityQueryPhase) async throws -> [AccountEntity] {
-        guard let container = AppContainer.shared else { return [] }
-        let context = container.viewContext
+    func entities(matching string: String) async throws -> [AccountEntity] {
+        let container = await AppContainer.bootstrapForIntent()
+        return await Self.fetch(
+            container: container,
+            predicate: NSPredicate(
+                format: "isArchived == NO AND name CONTAINS[cd] %@",
+                string
+            ),
+            limit: 10
+        )
+    }
+
+    func suggestedEntities() async throws -> [AccountEntity] {
+        let container = await AppContainer.bootstrapForIntent()
+        return await Self.fetch(
+            container: container,
+            predicate: NSPredicate(format: "isArchived == NO"),
+            limit: 10
+        )
+    }
+
+    @MainActor
+    private static func fetch(
+        container: AppContainer,
+        predicate: NSPredicate?,
+        limit: Int
+    ) -> [AccountEntity] {
         let request = NSFetchRequest<Account>(entityName: "Account")
-        request.predicate = NSPredicate(format: "isArchived == NO")
+        request.predicate = predicate
         request.sortDescriptors = [NSSortDescriptor(key: "sortOrder", ascending: true)]
-        request.fetchLimit = 10
-        let results = try context.fetch(request)
-        return results.map { AccountEntity(id: $0.id, name: $0.name, accountType: $0.typeDisplayName) }
+        if limit > 0 { request.fetchLimit = limit }
+        let results = (try? container.viewContext.fetch(request)) ?? []
+        return results.map {
+            AccountEntity(id: $0.id, name: $0.name, accountType: $0.typeDisplayName)
+        }
     }
 }
 
@@ -94,22 +145,46 @@ struct CategoryEntity: AppEntity {
 
 struct CategoryEntityQuery: EntityStringQuery {
     func entities(for identifiers: [UUID]) async throws -> [CategoryEntity] {
-        guard let container = AppContainer.shared else { return [] }
-        let context = container.viewContext
-        let request = NSFetchRequest<Category>(entityName: "Category")
-        request.predicate = NSPredicate(format: "id IN %@ AND isHidden == NO", identifiers)
-        let results = try context.fetch(request)
-        return results.map { CategoryEntity(id: $0.id, name: $0.name, iconName: $0.iconName) }
+        let container = await AppContainer.bootstrapForIntent()
+        return await Self.fetch(
+            container: container,
+            predicate: NSPredicate(format: "id IN %@ AND isHidden == NO", identifiers),
+            limit: 0
+        )
     }
 
-    func suggestedEntities(phase: EntityQueryPhase) async throws -> [CategoryEntity] {
-        guard let container = AppContainer.shared else { return [] }
-        let context = container.viewContext
+    func entities(matching string: String) async throws -> [CategoryEntity] {
+        let container = await AppContainer.bootstrapForIntent()
+        return await Self.fetch(
+            container: container,
+            predicate: NSPredicate(
+                format: "isHidden == NO AND name CONTAINS[cd] %@",
+                string
+            ),
+            limit: 20
+        )
+    }
+
+    func suggestedEntities() async throws -> [CategoryEntity] {
+        let container = await AppContainer.bootstrapForIntent()
+        return await Self.fetch(
+            container: container,
+            predicate: NSPredicate(format: "isHidden == NO"),
+            limit: 20
+        )
+    }
+
+    @MainActor
+    private static func fetch(
+        container: AppContainer,
+        predicate: NSPredicate?,
+        limit: Int
+    ) -> [CategoryEntity] {
         let request = NSFetchRequest<Category>(entityName: "Category")
-        request.predicate = NSPredicate(format: "isHidden == NO")
+        request.predicate = predicate
         request.sortDescriptors = [NSSortDescriptor(key: "sortOrder", ascending: true)]
-        request.fetchLimit = 20
-        let results = try context.fetch(request)
+        if limit > 0 { request.fetchLimit = limit }
+        let results = (try? container.viewContext.fetch(request)) ?? []
         return results.map { CategoryEntity(id: $0.id, name: $0.name, iconName: $0.iconName) }
     }
 }
@@ -131,22 +206,46 @@ struct MemberEntity: AppEntity {
 
 struct MemberEntityQuery: EntityStringQuery {
     func entities(for identifiers: [UUID]) async throws -> [MemberEntity] {
-        guard let container = AppContainer.shared else { return [] }
-        let context = container.viewContext
-        let request = NSFetchRequest<Member>(entityName: "Member")
-        request.predicate = NSPredicate(format: "id IN %@ AND isActive == YES", identifiers)
-        let results = try context.fetch(request)
-        return results.map { MemberEntity(id: $0.id, name: $0.name) }
+        let container = await AppContainer.bootstrapForIntent()
+        return await Self.fetch(
+            container: container,
+            predicate: NSPredicate(format: "id IN %@ AND isActive == YES", identifiers),
+            limit: 0
+        )
     }
 
-    func suggestedEntities(phase: EntityQueryPhase) async throws -> [MemberEntity] {
-        guard let container = AppContainer.shared else { return [] }
-        let context = container.viewContext
+    func entities(matching string: String) async throws -> [MemberEntity] {
+        let container = await AppContainer.bootstrapForIntent()
+        return await Self.fetch(
+            container: container,
+            predicate: NSPredicate(
+                format: "isActive == YES AND name CONTAINS[cd] %@",
+                string
+            ),
+            limit: 20
+        )
+    }
+
+    func suggestedEntities() async throws -> [MemberEntity] {
+        let container = await AppContainer.bootstrapForIntent()
+        return await Self.fetch(
+            container: container,
+            predicate: NSPredicate(format: "isActive == YES"),
+            limit: 20
+        )
+    }
+
+    @MainActor
+    private static func fetch(
+        container: AppContainer,
+        predicate: NSPredicate?,
+        limit: Int
+    ) -> [MemberEntity] {
         let request = NSFetchRequest<Member>(entityName: "Member")
-        request.predicate = NSPredicate(format: "isActive == YES")
+        request.predicate = predicate
         request.sortDescriptors = [NSSortDescriptor(key: "sortOrder", ascending: true)]
-        request.fetchLimit = 20
-        let results = try context.fetch(request)
+        if limit > 0 { request.fetchLimit = limit }
+        let results = (try? container.viewContext.fetch(request)) ?? []
         return results.map { MemberEntity(id: $0.id, name: $0.name) }
     }
 }
@@ -168,22 +267,46 @@ struct MerchantEntity: AppEntity {
 
 struct MerchantEntityQuery: EntityStringQuery {
     func entities(for identifiers: [UUID]) async throws -> [MerchantEntity] {
-        guard let container = AppContainer.shared else { return [] }
-        let context = container.viewContext
-        let request = NSFetchRequest<Merchant>(entityName: "Merchant")
-        request.predicate = NSPredicate(format: "id IN %@ AND isActive == YES", identifiers)
-        let results = try context.fetch(request)
-        return results.map { MerchantEntity(id: $0.id, name: $0.name) }
+        let container = await AppContainer.bootstrapForIntent()
+        return await Self.fetch(
+            container: container,
+            predicate: NSPredicate(format: "id IN %@ AND isActive == YES", identifiers),
+            limit: 0
+        )
     }
 
-    func suggestedEntities(phase: EntityQueryPhase) async throws -> [MerchantEntity] {
-        guard let container = AppContainer.shared else { return [] }
-        let context = container.viewContext
+    func entities(matching string: String) async throws -> [MerchantEntity] {
+        let container = await AppContainer.bootstrapForIntent()
+        return await Self.fetch(
+            container: container,
+            predicate: NSPredicate(
+                format: "isActive == YES AND name CONTAINS[cd] %@",
+                string
+            ),
+            limit: 20
+        )
+    }
+
+    func suggestedEntities() async throws -> [MerchantEntity] {
+        let container = await AppContainer.bootstrapForIntent()
+        return await Self.fetch(
+            container: container,
+            predicate: NSPredicate(format: "isActive == YES"),
+            limit: 20
+        )
+    }
+
+    @MainActor
+    private static func fetch(
+        container: AppContainer,
+        predicate: NSPredicate?,
+        limit: Int
+    ) -> [MerchantEntity] {
         let request = NSFetchRequest<Merchant>(entityName: "Merchant")
-        request.predicate = NSPredicate(format: "isActive == YES")
+        request.predicate = predicate
         request.sortDescriptors = [NSSortDescriptor(key: "sortOrder", ascending: true)]
-        request.fetchLimit = 20
-        let results = try context.fetch(request)
+        if limit > 0 { request.fetchLimit = limit }
+        let results = (try? container.viewContext.fetch(request)) ?? []
         return results.map { MerchantEntity(id: $0.id, name: $0.name) }
     }
 }
@@ -205,22 +328,46 @@ struct ProjectEntity: AppEntity {
 
 struct ProjectEntityQuery: EntityStringQuery {
     func entities(for identifiers: [UUID]) async throws -> [ProjectEntity] {
-        guard let container = AppContainer.shared else { return [] }
-        let context = container.viewContext
-        let request = NSFetchRequest<Project>(entityName: "Project")
-        request.predicate = NSPredicate(format: "id IN %@ AND isActive == YES", identifiers)
-        let results = try context.fetch(request)
-        return results.map { ProjectEntity(id: $0.id, name: $0.name) }
+        let container = await AppContainer.bootstrapForIntent()
+        return await Self.fetch(
+            container: container,
+            predicate: NSPredicate(format: "id IN %@ AND isActive == YES", identifiers),
+            limit: 0
+        )
     }
 
-    func suggestedEntities(phase: EntityQueryPhase) async throws -> [ProjectEntity] {
-        guard let container = AppContainer.shared else { return [] }
-        let context = container.viewContext
+    func entities(matching string: String) async throws -> [ProjectEntity] {
+        let container = await AppContainer.bootstrapForIntent()
+        return await Self.fetch(
+            container: container,
+            predicate: NSPredicate(
+                format: "isActive == YES AND name CONTAINS[cd] %@",
+                string
+            ),
+            limit: 20
+        )
+    }
+
+    func suggestedEntities() async throws -> [ProjectEntity] {
+        let container = await AppContainer.bootstrapForIntent()
+        return await Self.fetch(
+            container: container,
+            predicate: NSPredicate(format: "isActive == YES"),
+            limit: 20
+        )
+    }
+
+    @MainActor
+    private static func fetch(
+        container: AppContainer,
+        predicate: NSPredicate?,
+        limit: Int
+    ) -> [ProjectEntity] {
         let request = NSFetchRequest<Project>(entityName: "Project")
-        request.predicate = NSPredicate(format: "isActive == YES")
+        request.predicate = predicate
         request.sortDescriptors = [NSSortDescriptor(key: "sortOrder", ascending: true)]
-        request.fetchLimit = 20
-        let results = try context.fetch(request)
+        if limit > 0 { request.fetchLimit = limit }
+        let results = (try? container.viewContext.fetch(request)) ?? []
         return results.map { ProjectEntity(id: $0.id, name: $0.name) }
     }
 }
@@ -240,9 +387,9 @@ struct TransactionEntity: AppEntity {
 
     var displayRepresentation: DisplayRepresentation {
         let sign = amount < 0 ? "-" : "+"
-        let absAmount = abs(amount)
+        let absAmountText = abs(amount).formatted(.number.precision(.fractionLength(2)))
         return DisplayRepresentation(
-            title: "\(type) \(sign)\(absAmount)",
+            title: "\(type) \(sign)\(absAmountText)",
             subtitle: "\(note ?? "")"
         )
     }
@@ -250,25 +397,45 @@ struct TransactionEntity: AppEntity {
 
 struct TransactionEntityQuery: EntityStringQuery {
     func entities(for identifiers: [UUID]) async throws -> [TransactionEntity] {
-        guard let container = AppContainer.shared else { return [] }
-        let context = container.viewContext
-        let request = NSFetchRequest<Transaction>(entityName: "Transaction")
-        request.predicate = NSPredicate(format: "id IN %@", identifiers)
-        let results = try context.fetch(request)
-        return results.map { t in
-            TransactionEntity(
-                id: t.id,
-                amount: t.amount,
-                date: t.date,
-                type: t.type == .expense ? "支出" : "收入",
-                note: t.note
-            )
+        let container = await AppContainer.bootstrapForIntent()
+        return await MainActor.run {
+            let context = container.viewContext
+            let request = NSFetchRequest<Transaction>(entityName: "Transaction")
+            request.predicate = NSPredicate(format: "id IN %@", identifiers)
+            let results = (try? context.fetch(request)) ?? []
+            return results.map(TransactionEntity.init)
         }
     }
 
-    func suggestedEntities(phase: EntityQueryPhase) async throws -> [TransactionEntity] {
-        // Transactions are usually looked up by ID, not suggested by name
+    func entities(matching string: String) async throws -> [TransactionEntity] {
+        // 交易没有可读名称，不支持按名称搜索；按备注做个兜底匹配。
+        let container = await AppContainer.bootstrapForIntent()
+        return await MainActor.run {
+            let context = container.viewContext
+            let request = NSFetchRequest<Transaction>(entityName: "Transaction")
+            request.predicate = NSPredicate(format: "note CONTAINS[cd] %@", string)
+            request.sortDescriptors = [NSSortDescriptor(key: "date", ascending: false)]
+            request.fetchLimit = 20
+            let results = (try? context.fetch(request)) ?? []
+            return results.map(TransactionEntity.init)
+        }
+    }
+
+    func suggestedEntities() async throws -> [TransactionEntity] {
+        // 交易通常按 ID 查，不做建议列表。
         return []
+    }
+}
+
+private extension TransactionEntity {
+    init(_ transaction: Transaction) {
+        self.init(
+            id: transaction.id,
+            amount: transaction.amount,
+            date: transaction.date,
+            type: transaction.type == .expense ? String(localized: "支出") : String(localized: "收入"),
+            note: transaction.note
+        )
     }
 }
 
@@ -279,7 +446,7 @@ struct AddExpenseIntent: AppIntent {
     static var description = IntentDescription("在钱伲中记录一笔支出")
 
     @Parameter(title: "金额")
-    var amount: Decimal
+    var amount: Double
 
     @Parameter(title: "账户")
     var account: AccountEntity
@@ -302,37 +469,48 @@ struct AddExpenseIntent: AppIntent {
     @Parameter(title: "日期", default: Date())
     var date: Date
 
-    @Dependency(AppContainer.self) private var container: AppContainer
-
-    static var parameterSummary: some ParameterSummary {
-        Summary("记 \(\.$amount) 元，账户 \(\.$account)") {
-            \.$category
-            \.$member
-            \.$merchant
-            \.$project
-            \.$note
-            \.$date
-        }
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        let container = await AppContainer.bootstrapForIntent()
+        return try await Self.handle(
+            container: container,
+            amount: amount,
+            account: account,
+            category: category,
+            member: member,
+            merchant: merchant,
+            project: project,
+            note: note,
+            date: date
+        )
     }
 
     @MainActor
-    func perform() async throws -> some IntentResult & ProvidesDialog {
+    private static func handle(
+        container: AppContainer,
+        amount: Double,
+        account: AccountEntity,
+        category: CategoryEntity?,
+        member: MemberEntity?,
+        merchant: MerchantEntity?,
+        project: ProjectEntity?,
+        note: String?,
+        date: Date
+    ) throws -> some IntentResult & ProvidesDialog {
         guard let ledger = container.currentLedger else {
-            return .result(dialog: "没有打开的账本，请在钱伲中先打开一个账本")
+            return .result(dialog: IntentDialog(stringLiteral: String(localized: "没有打开的账本，请先在钱伲中打开一个账本")))
         }
 
         let context = container.viewContext
+        let accountObject = try resolve(Account.self, id: account.id, context: context, error: .accountNotFound)
+        let categoryObject = try resolveOptional(Category.self, id: category?.id, context: context, error: .categoryNotFound)
+        let memberObject = try resolveOptional(Member.self, id: member?.id, context: context, error: .memberNotFound)
+        let merchantObject = try resolveOptional(Merchant.self, id: merchant?.id, context: context, error: .merchantNotFound)
+        let projectObject = try resolveOptional(Project.self, id: project?.id, context: context, error: .projectNotFound)
 
-        // Resolve CoreData objects from AppEntity IDs
-        let accountObject = try resolveAccount(account, context: context)
-        let categoryObject = category.flatMap { try? resolveCategory($0, context: context) }
-        let memberObject = member.flatMap { try? resolveMember($0, context: context) }
-        let merchantObject = merchant.flatMap { try? resolveMerchant($0, context: context) }
-        let projectObject = project.flatMap { try? resolveProject($0, context: context) }
-
+        let decimalAmount = Decimal(amount)
         let transaction = Transaction(
             type: .expense,
-            amount: -abs(amount),
+            amount: -abs(decimalAmount),
             currencyCode: ledger.defaultCurrencyCode,
             note: note,
             date: date,
@@ -343,76 +521,53 @@ struct AddExpenseIntent: AppIntent {
             project: projectObject,
             context: context
         )
-        transaction.ledger = ledger
 
         try container.transactionService.createTransaction(transaction, ledger: ledger, context: context)
 
-        return .result(dialog: "已记录 \(amount) 元支出")
+        let amountText = CurrencyFormatter.formatAdaptive(amount: abs(decimalAmount), currencyCode: ledger.defaultCurrencyCode)
+        return .result(dialog: IntentDialog(stringLiteral: String(localized: "已记录 \(amountText) 元支出")))
     }
 
     @MainActor
-    private func resolveAccount(_ entity: AccountEntity, context: NSManagedObjectContext) throws -> Account {
-        let request = NSFetchRequest<Account>(entityName: "Account")
-        request.predicate = NSPredicate(format: "id == %@", entity.id as CVarArg)
+    private static func resolve<T: NSManagedObject>(
+        _ type: T.Type,
+        id: UUID,
+        context: NSManagedObjectContext,
+        error: IntentError
+    ) throws -> T {
+        let request = NSFetchRequest<T>(entityName: String(describing: T.self))
+        request.predicate = NSPredicate(format: "id == %@", id as CVarArg)
         request.fetchLimit = 1
-        guard let account = try context.fetch(request).first else {
-            throw IntentError.entityNotFound("账户不存在")
-        }
-        return account
+        guard let object = try context.fetch(request).first else { throw error }
+        return object
     }
 
     @MainActor
-    private func resolveCategory(_ entity: CategoryEntity, context: NSManagedObjectContext) throws -> Category {
-        let request = NSFetchRequest<Category>(entityName: "Category")
-        request.predicate = NSPredicate(format: "id == %@", entity.id as CVarArg)
-        request.fetchLimit = 1
-        guard let category = try context.fetch(request).first else {
-            throw IntentError.entityNotFound("分类不存在")
-        }
-        return category
-    }
-
-    @MainActor
-    private func resolveMember(_ entity: MemberEntity, context: NSManagedObjectContext) throws -> Member {
-        let request = NSFetchRequest<Member>(entityName: "Member")
-        request.predicate = NSPredicate(format: "id == %@", entity.id as CVarArg)
-        request.fetchLimit = 1
-        guard let member = try context.fetch(request).first else {
-            throw IntentError.entityNotFound("成员不存在")
-        }
-        return member
-    }
-
-    @MainActor
-    private func resolveMerchant(_ entity: MerchantEntity, context: NSManagedObjectContext) throws -> Merchant {
-        let request = NSFetchRequest<Merchant>(entityName: "Merchant")
-        request.predicate = NSPredicate(format: "id == %@", entity.id as CVarArg)
-        request.fetchLimit = 1
-        guard let merchant = try context.fetch(request).first else {
-            throw IntentError.entityNotFound("商户不存在")
-        }
-        return merchant
-    }
-
-    @MainActor
-    private func resolveProject(_ entity: ProjectEntity, context: NSManagedObjectContext) throws -> Project {
-        let request = NSFetchRequest<Project>(entityName: "Project")
-        request.predicate = NSPredicate(format: "id == %@", entity.id as CVarArg)
-        request.fetchLimit = 1
-        guard let project = try context.fetch(request).first else {
-            throw IntentError.entityNotFound("项目不存在")
-        }
-        return project
+    private static func resolveOptional<T: NSManagedObject>(
+        _ type: T.Type,
+        id: UUID?,
+        context: NSManagedObjectContext,
+        error: IntentError
+    ) throws -> T? {
+        guard let id else { return nil }
+        return try resolve(type, id: id, context: context, error: error)
     }
 }
 
 enum IntentError: Swift.Error, CustomLocalizedStringResourceConvertible {
-    case entityNotFound(String)
+    case accountNotFound
+    case categoryNotFound
+    case memberNotFound
+    case merchantNotFound
+    case projectNotFound
 
     var localizedStringResource: LocalizedStringResource {
         switch self {
-        case .entityNotFound(let message):
-            return LocalizedStringResource(stringLiteral: message)
+        case .accountNotFound: return "账户不存在"
+        case .categoryNotFound: return "分类不存在"
+        case .memberNotFound: return "成员不存在"
+        case .merchantNotFound: return "商户不存在"
+        case .projectNotFound: return "项目不存在"
         }
     }
 }
@@ -430,57 +585,68 @@ struct QuerySpendingIntent: AppIntent {
     @Parameter(title: "分类")
     var category: CategoryEntity?
 
-    @Dependency(AppContainer.self) private var container: AppContainer
-
-    static var parameterSummary: some ParameterSummary {
-        Summary("查询支出") {
-            \.$startDate
-            \.$endDate
-            \.$category
-        }
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        let container = await AppContainer.bootstrapForIntent()
+        return await Self.handle(
+            container: container,
+            startDate: startDate,
+            endDate: endDate,
+            category: category
+        )
     }
 
     @MainActor
-    func perform() async throws -> some IntentResult & ProvidesDialog {
+    private static func handle(
+        container: AppContainer,
+        startDate: Date?,
+        endDate: Date?,
+        category: CategoryEntity?
+    ) -> some IntentResult & ProvidesDialog {
         guard let ledger = container.currentLedger else {
-            return .result(dialog: "没有打开的账本，请在钱伲中先打开一个账本")
+            return .result(dialog: IntentDialog(stringLiteral: String(localized: "没有打开的账本，请先在钱伲中打开一个账本")))
         }
 
         let context = container.viewContext
+        let (range, dateDescription) = resolveDateRange(startDate: startDate, endDate: endDate)
 
-        // Infer date range: use provided dates or default to current month
-        let (range, dateDescription): (ClosedRange<Date>, String) = resolveDateRange()
-
-        if let cat = category {
-            // Category-specific spending: compute via categorySpending
-            let allSpending = try container.budgetService.categorySpending(
-                in: range, for: ledger.budgetBooks.first { $0.isActive } ?? ledger.budgetBooks.first!,
+        if let category {
+            let books = (ledger.budgetBooks ?? []).filter(\.isActive)
+            guard let book = books.first else {
+                return .result(dialog: IntentDialog(stringLiteral: String(localized: "没有进行中的预算")))
+            }
+            let spending = container.budgetService.categorySpending(
+                in: range,
+                for: book,
                 context: context
             )
-            let catTotal = allSpending[cat.id] ?? 0
-            return .result(dialog: "\(dateDescription)，分类「\(cat.name)」支出 \(catTotal) 元")
-        } else {
-            let total = try container.budgetService.totalExpense(in: range, ledger: ledger, context: context)
-            return .result(dialog: "\(dateDescription)，总支出 \(total) 元")
+            let total = spending[category.id] ?? 0
+            let totalText = CurrencyFormatter.formatAdaptive(amount: total, currencyCode: ledger.defaultCurrencyCode)
+            return .result(dialog: IntentDialog(stringLiteral: String(localized: "\(dateDescription)，分类「\(category.name)」支出 \(totalText) 元")))
         }
+
+        let total = container.budgetService.totalExpense(in: range, ledger: ledger, context: context)
+        let totalText = CurrencyFormatter.formatAdaptive(amount: total, currencyCode: ledger.defaultCurrencyCode)
+        return .result(dialog: IntentDialog(stringLiteral: String(localized: "\(dateDescription)，总支出 \(totalText) 元")))
     }
 
     @MainActor
-    private func resolveDateRange() -> (ClosedRange<Date>, String) {
-        let calendar = Calendar.current
-        let now = Date.now
-
+    private static func resolveDateRange(
+        startDate: Date?,
+        endDate: Date?
+    ) -> (ClosedRange<Date>, String) {
         if let start = startDate, let end = endDate {
-            let formatter = DateFormatter()
-            formatter.dateFormat = "M月d日"
-            let desc = "\(formatter.string(from: start))到\(formatter.string(from: end))"
-            return (start...end, desc)
+            let lower = min(start, end)
+            let upper = max(start, end)
+            let desc = "\(lower.formatted(date: .abbreviated, time: .omitted)) – \(upper.formatted(date: .abbreviated, time: .omitted))"
+            return (lower...upper, desc)
         }
 
-        // Default to current month
-        let startOfMonth = calendar.date(from: calendar.dateComponents([.year, .month], from: now))!
-        let endOfMonth = calendar.date(byAdding: DateComponents(month: 1, day: -1), to: startOfMonth)!
-        return (startOfMonth...endOfMonth, "本月")
+        let calendar = Calendar.current
+        let now = Date.now
+        let startOfMonth = calendar.date(from: calendar.dateComponents([.year, .month], from: now)) ?? now
+        let nextMonth = calendar.date(byAdding: .month, value: 1, to: startOfMonth) ?? now
+        let endOfMonth = calendar.date(byAdding: .day, value: -1, to: nextMonth) ?? now
+        return (startOfMonth...endOfMonth, String(localized: "本月"))
     }
 }
 
@@ -488,50 +654,54 @@ struct QueryOverspentIntent: AppIntent {
     static var title: LocalizedStringResource = "查询超支项目"
     static var description = IntentDescription("查询本月或本预算周期内哪些分类超支了")
 
-    @Dependency(AppContainer.self) private var container: AppContainer
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        let container = await AppContainer.bootstrapForIntent()
+        return await Self.handle(container: container)
+    }
 
     @MainActor
-    func perform() async throws -> some IntentResult & ProvidesDialog {
+    private static func handle(container: AppContainer) -> some IntentResult & ProvidesDialog {
         guard let ledger = container.currentLedger else {
-            return .result(dialog: "没有打开的账本，请在钱伲中先打开一个账本")
+            return .result(dialog: IntentDialog(stringLiteral: String(localized: "没有打开的账本，请先在钱伲中打开一个账本")))
         }
 
         let context = container.viewContext
 
-        // Fetch all budget books for this ledger
         let books: [BudgetBook]
         do {
             books = try container.budgetService.fetchBooks(for: ledger, context: context)
         } catch {
-            return .result(dialog: "读取预算数据失败")
+            return .result(dialog: IntentDialog(stringLiteral: String(localized: "读取预算数据失败")))
         }
 
         var overspent: [(categoryName: String, spent: Decimal, budget: Decimal)] = []
 
         for book in books where book.isActive {
-            let items: [BudgetItem]
-            do {
-                items = try container.budgetService.fetchItems(for: book, context: context)
-            } catch {
-                continue
-            }
-
+            let items = (try? container.budgetService.fetchItems(for: book, context: context)) ?? []
             for item in items where item.isActive {
                 let spent = container.budgetService.currentPeriodSpending(for: item, context: context)
                 let budget = item.amount
                 if budget > 0 && spent > budget {
-                    let categoryName = item.category?.name ?? "未分类"
-                    overspent.append((categoryName: categoryName, spent: spent, budget: budget))
+                    overspent.append((
+                        categoryName: item.category?.name ?? String(localized: "未分类"),
+                        spent: spent,
+                        budget: budget
+                    ))
                 }
             }
         }
 
         if overspent.isEmpty {
-            return .result(dialog: "本月没有分类超支，继续保持！")
-        } else {
-            let lines = overspent.map { "\($0.categoryName) 已花 \($0.spent) 元，预算 \($0.budget) 元" }
-            return .result(dialog: "以下分类已超支：\(lines.joined(separator: "；"))")
+            return .result(dialog: IntentDialog(stringLiteral: String(localized: "本月没有分类超支，继续保持！")))
         }
+
+        let lines = overspent.map { item in
+            let spentText = CurrencyFormatter.formatAdaptive(amount: item.spent, currencyCode: ledger.defaultCurrencyCode)
+            let budgetText = CurrencyFormatter.formatAdaptive(amount: item.budget, currencyCode: ledger.defaultCurrencyCode)
+            return String(localized: "\(item.categoryName) 已花 \(spentText) 元，预算 \(budgetText) 元")
+        }
+        let dialog = String(localized: "以下分类已超支：") + lines.joined(separator: "；")
+        return .result(dialog: IntentDialog(stringLiteral: dialog))
     }
 }
 
@@ -544,7 +714,7 @@ struct QianeyShortcuts: AppShortcutsProvider {
             phrases: [
                 "记一笔 \(.applicationName) 支出",
                 "在 \(.applicationName) 记一笔支出",
-                "帮我在 \(.applicationName) 记一笔"
+                "用 \(.applicationName) 记一笔"
             ],
             shortTitle: "记支出",
             systemImageName: "arrow.up.circle"
@@ -552,8 +722,7 @@ struct QianeyShortcuts: AppShortcutsProvider {
         AppShortcut(
             intent: QuerySpendingIntent(),
             phrases: [
-                "花了多少 in \(.applicationName)",
-                "查询 \(.applicationName) 支出",
+                "在 \(.applicationName) 查支出",
                 "\(.applicationName) 本月花了多少"
             ],
             shortTitle: "查支出",
@@ -563,7 +732,7 @@ struct QianeyShortcuts: AppShortcutsProvider {
             intent: QueryOverspentIntent(),
             phrases: [
                 "\(.applicationName) 哪些超支了",
-                "查询 \(.applicationName) 超支"
+                "查 \(.applicationName) 超支"
             ],
             shortTitle: "查超支",
             systemImageName: "exclamationmark.triangle"

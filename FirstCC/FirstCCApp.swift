@@ -82,11 +82,14 @@ private extension View {
 @main
 struct FirstCCApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @State private var appContainer = AppContainer()
+    @State private var appContainer: AppContainer
     @AppStorage("appearanceMode") private var appearanceMode: AppearanceMode = .system
     @State private var storesLoaded = false
 
     init() {
+        // 复用 App Intents 冷启动可能已经创建的容器，避免同一进程出现两个 AppContainer。
+        _appContainer = State(initialValue: AppContainer.bootstrapSynchronously())
+
         let largeTitle = UIFont(name: "SpaceGrotesk-Bold", size: 34) ?? UIFont.systemFont(ofSize: 34, weight: .bold)
         let inlineTitle = UIFont(name: "SpaceGrotesk-SemiBold", size: 17) ?? UIFont.systemFont(ofSize: 17, weight: .semibold)
         UINavigationBar.appearance().largeTitleTextAttributes = [.font: largeTitle]

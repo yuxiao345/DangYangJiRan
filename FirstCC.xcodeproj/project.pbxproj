@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		0C93FCED122C194F7754AC9A /* AppIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4113E95A57998CE61BF42D87 /* AppIntents.swift */; };
 		00FE454829EC1192C6DD25FD /* AppContainer.swift in Sources */ = {isa = PBXBuildFile; fileRef = C86792480592B324CE5C56AF /* AppContainer.swift */; };
 		041050EEC8178B6B1DF37B13 /* SplitType.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B29AB99138D90241E214966 /* SplitType.swift */; };
 		0484BE1BB3DC3558FA2CCC52 /* AddEditRecurringView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F2204626D762431EE987D3A /* AddEditRecurringView.swift */; };
@@ -367,6 +368,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		4113E95A57998CE61BF42D87 /* AppIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppIntents/AppIntents.swift; sourceTree = "<group>"; };
 		002EF7F08431743F01C363C7 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		017F172F8DFF42798BFA46D6 /* Font+Design.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Font+Design.swift"; sourceTree = "<group>"; };
 		01D75752123DF42AB96E4272 /* DateFormatters.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DateFormatters.swift; sourceTree = "<group>"; };
@@ -678,6 +680,7 @@
 				7D7137E849301B98160B9381 /* ViewModels */,
 				2469BC100ABAA3D44E5AFAC5 /* Views */,
 				C86792480592B324CE5C56AF /* AppContainer.swift */,
+				4113E95A57998CE61BF42D87 /* AppIntents.swift */,
 				4C0EF7C2B13D25979F6369DB /* FirstCCApp.swift */,
 				A1B2C3D4E5F60718293A4B5B /* SceneDelegate.swift */,
 			);
@@ -1338,6 +1341,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				00FE454829EC1192C6DD25FD /* AppContainer.swift in Sources */,
+				0C93FCED122C194F7754AC9A /* AppIntents.swift in Sources */,
 				2857D59369AE8F20570D49EA /* FirstCCApp.swift in Sources */,
 				2DFB991AF8870990C662B671 /* AccountListViewModel.swift in Sources */,
 				383A594D2396472824F1819B /* DashboardViewModel.swift in Sources */,

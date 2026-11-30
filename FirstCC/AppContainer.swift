@@ -21,7 +21,9 @@ enum QuickAction: Equatable {
 @Observable
 @MainActor
 final class AppContainer {
-    static weak var shared: AppContainer?
+    /// 强引用：App Intents 后台拉起 App 时没有 SwiftUI 场景持有容器，
+    /// 用 weak 会在 perform 前被释放。见 AppIntents P0 计划。
+    static var shared: AppContainer?
 
     let coreDataStack: CoreDataStack
     var viewContext: NSManagedObjectContext { coreDataStack.viewContext }
@@ -147,6 +149,52 @@ final class AppContainer {
                 self?.deduplicateRecurring()
             }
         }
+    }
+
+    // MARK: - App Intents bootstrap
+
+    /// App Intents 后台冷启动用：复用或创建一个容器，并确保本地 store 已加载。
+    ///
+    /// 只走 `coreDataStack.loadStores()` + `configureDefaultLedger()`，**不**做
+    /// CloudKit 身份查询和初始导入等待 —— 那些可能超过 Intent 的执行时限。
+    @MainActor
+    static func bootstrapForIntent() async -> AppContainer {
+        let container = shared ?? AppContainer()
+        await container.loadStoresForIntent()
+        return container
+    }
+
+    /// 供 App 根视图复用同一实例，避免进程里出现两个容器。
+    @MainActor
+    static func bootstrapSynchronously() -> AppContainer {
+        if let shared { return shared }
+        return AppContainer()
+    }
+
+    private var intentBootstrapTask: Task<Void, Never>?
+    private var intentBootstrapDone = false
+
+    @MainActor
+    func loadStoresForIntent() async {
+        if intentBootstrapDone { return }
+        if let task = intentBootstrapTask {
+            await task.value
+            if !intentBootstrapDone { intentBootstrapTask = nil }
+            return
+        }
+
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                try await self.coreDataStack.loadStores()
+                self.configureDefaultLedger()
+                self.intentBootstrapDone = true
+            } catch {
+                DiagnosticLog.log("AppContainer: intent bootstrap loadStores FAILED: \(error.localizedDescription)")
+            }
+        }
+        intentBootstrapTask = task
+        await task.value
     }
 
     func loadStores() async throws {
