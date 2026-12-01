@@ -106,7 +106,21 @@ xcrun devicectl device process launch --device <DEVICE_ID> com.qianey.app
 
 然后在真机上看：快捷指令 App 是否列出三个动作、Siri 说「记一笔荡漾计然支出」是否能进流程、杀进程后再执行是否成功。
 
+## Release Archive（2026-12-01 12:2x）
+
+- 命令：`xcodebuild archive -configuration Release -destination "generic/platform=iOS"` → **ARCHIVE SUCCEEDED**
+- 产物：`/tmp/firstcc-p0-release/Qianey.xcarchive`
+- Info.plist：`CFBundleDisplayName = 钱伲`、`CFBundleShortVersionString = 1.0.2`、`CFBundleVersion = 4`
+- `Metadata.appintents/extract.actionsdata` 含三个 Intent（均 `isDiscoverable: true`）以及 `autoShortcuts` 的 `phraseTemplates`
+- 编译后的 NLU 数据在 `zh-Hans.lproj/nlu.appintents/nlu.lzfse` 与 `en.lproj/nlu.appintents/nlu.lzfse`，均存在
+
+**签名注意**：当前钥匙串只有 `Apple Development` 证书，archive 是 development 签名的
+（`aps-environment = development`、`get-task-allow = true`），**不能直接上传 TestFlight**。
+在 Xcode Organizer → Distribute App 时要重新用 distribution 签名；若没有
+`Apple Distribution` 证书，需要先在 Xcode 里创建/下载。
+
 ## 备注
 
 - 分支只提交了 AppIntents 相关文件与计划/报告；营销文件与 ICP 文件未动、未提交。
 - 本地开发库（Debug）与生产库仍按既有隔离策略，不受本次改动影响。
+- TestFlight 包走生产 CloudKit 与生产本地库，测试记账会写入真实数据。
