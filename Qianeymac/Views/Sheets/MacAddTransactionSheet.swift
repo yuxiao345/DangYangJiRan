@@ -1115,12 +1115,32 @@ struct MacAddTransactionSheet: View {
 
     // MARK: - Save Button
 
+    /// 保存前的统一校验。按钮启用态与 `save()` 共用同一套判定。
+    /// 退款单沿用原交易账户，不要求表单里再选账户/转入账户。
+    private var saveValidationError: String? {
+        if amount == 0 { return String(localized: "请输入金额") }
+        if refundingOriginal == nil {
+            if selectedAccount == nil { return String(localized: "请选择账户") }
+            if type == .transfer || type == .lending {
+                if selectedToAccount == nil { return String(localized: "请选择转入账户") }
+            }
+            // 拆分只对支出成立，而 `isSplit` 不随类型切换重置（Toggle 在非支出下隐藏，见
+            // `toggleAndSplitRows`）。判定必须带上 `type == .expense`。
+            if isSplit && type == .expense, splitTotal != amount {
+                return String(localized: "拆分合计与总额不一致")
+            }
+            // 编辑既有跨币种转账时 `destAmount` 没有回填，先只拦住新建；
+            // 编辑场景的转入金额回填另案处理，避免把正常编辑误拦。
+            if editing == nil, type == .transfer, isCrossCurrencyTransfer, destAmount == 0 {
+                return String(localized: "请输入转入金额")
+            }
+        }
+        return nil
+    }
+
     private var saveButton: some View {
-        let canSave = amount != 0 && selectedAccount != nil
-        let needsToAcct = (type == .transfer || type == .lending)
-        let reallyCanSave = canSave && (!needsToAcct || selectedToAccount != nil)
         let label = editing != nil ? "更新" : "保存账单"
-        return ConfirmCapsuleButton(isDisabled: !reallyCanSave, label: label, action: save)
+        return ConfirmCapsuleButton(isDisabled: saveValidationError != nil, label: label, action: save)
     }
 
     // MARK: - Template Apply
@@ -1142,7 +1162,7 @@ struct MacAddTransactionSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { cancelEditing() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") { save() }
-                        .disabled(amount == 0 || selectedAccount == nil)
+                        .disabled(saveValidationError != nil)
                         .accessibilityIdentifier("mac-add-tx-save-button")
                 }
             } else {
@@ -1336,22 +1356,18 @@ struct MacAddTransactionSheet: View {
     /// 过滤，而不是在 `onTypeChange()` 里清空状态：`applyTemplate` 在同一个函数里先写
     /// type 再写这四个字段，而 `.onChange` 要等视图更新才触发，届时读到的已经是模板的值。
     private func save() {
-        guard let ledger = appContainer.currentLedger, amount != 0 else { return }
-        // 拆分只对支出成立，而 `isSplit` 不随类型切换重置（Toggle 在非支出下隐藏，见
-        // `toggleAndSplitRows`）。判定必须带上 `type == .expense`，与 iOS `isFormValid`
-        // 一致 —— 否则切到收入后保存会被这条校验拦住，报一个界面上根本不存在的错误。
-        if isSplit && type == .expense { guard splitTotal == amount else { errorMessage = "拆分合计与总额不一致"; showErrorAlert = true; return } }
-        if type == .lending {
-            if selectedAccount == nil {
-                errorMessage = String(localized: "请选择账户")
-                showErrorAlert = true
-                return
-            }
-            if !AccountType.isValidLendingPair(selectedAccount?.type, selectedToAccount?.type) {
-                errorMessage = String(localized: "借贷交易必须有且仅有一个借贷账户参与")
-                showErrorAlert = true
-                return
-            }
+        guard let ledger = appContainer.currentLedger else { return }
+        // 与按钮启用态共用同一套校验；保存入口是唯一真相。
+        if let error = saveValidationError {
+            errorMessage = error
+            showErrorAlert = true
+            return
+        }
+        if type == .lending,
+           !AccountType.isValidLendingPair(selectedAccount?.type, selectedToAccount?.type) {
+            errorMessage = String(localized: "借贷交易必须有且仅有一个借贷账户参与")
+            showErrorAlert = true
+            return
         }
         if let existing = editing {
             // Re-fetch to ensure we're working within the correct context

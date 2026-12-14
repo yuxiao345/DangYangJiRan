@@ -2101,16 +2101,26 @@ struct AddEditTransactionView: View {
         .contentShape(Rectangle())
     }
 
-    private var canSave: Bool {
-        guard amount != 0, selectedAccount != nil else { return false }
+    /// 保存前的统一校验。按钮启用态与 `save()` 共用同一套判定，
+    /// 避免只禁用按钮、写入路径却没拦住（模板应用后清除账户仍能保存）。
+    private var saveValidationError: String? {
+        if amount == 0 { return String(localized: "请输入金额") }
+        if selectedAccount == nil { return String(localized: "请选择账户") }
         if type == .transfer || type == .lending {
-            guard selectedToAccount != nil else { return false }
+            if selectedToAccount == nil { return String(localized: "请选择转入账户") }
         }
-        if isSplit && type == .expense {
-            guard splitTotal == amount else { return false }
+        if isSplit && type == .expense, splitTotal != amount {
+            return String(localized: "拆分合计与总额不一致")
         }
-        return true
+        // 编辑既有跨币种转账时 `destAmount` 没有回填，先只拦住新建；
+        // 编辑场景的转入金额回填另案处理，避免把正常编辑误拦。
+        if editing == nil, type == .transfer, isCrossCurrencyTransfer, destAmount == 0 {
+            return String(localized: "请输入转入金额")
+        }
+        return nil
     }
+
+    private var canSave: Bool { saveValidationError == nil }
 
     private func openPicker(_ sheet: PickerSheetType) {
         collapseNumpad()
@@ -2216,16 +2226,18 @@ struct AddEditTransactionView: View {
     private func save() {
         guard let ledger = appContainer.currentLedger else { return }
 
+        // 与按钮启用态共用同一套校验；保存入口是唯一真相，
+        // 不能只靠按钮禁用拦住非法状态（模板应用后清除账户仍能走到这里）。
+        if let error = saveValidationError {
+            errorMessage = error
+            return
+        }
+
         // 借贷交易校验：必须有且仅有一个借贷账户参与
-        if type == .lending {
-            if selectedAccount == nil {
-                errorMessage = String(localized: "请选择账户")
-                return
-            }
-            if !Self.validateLendingAccounts(selectedAccount?.type, selectedToAccount?.type) {
-                errorMessage = String(localized: "借贷交易必须有且仅有一个借贷账户参与")
-                return
-            }
+        if type == .lending,
+           !Self.validateLendingAccounts(selectedAccount?.type, selectedToAccount?.type) {
+            errorMessage = String(localized: "借贷交易必须有且仅有一个借贷账户参与")
+            return
         }
 
         do {

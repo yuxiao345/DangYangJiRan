@@ -145,7 +145,7 @@ struct MacAddEditTemplateView: View {
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
             ToolbarItem(placement: .confirmationAction) {
-                Button("保存") { save() }.disabled(name.isEmpty)
+                Button("保存") { save() }.disabled(saveValidationError != nil)
             }
         }
         .alert("保存失败", isPresented: $showErrorAlert) {
@@ -182,11 +182,28 @@ struct MacAddEditTemplateView: View {
         selectedProject = t.project
     }
 
+    /// 模板保存前的统一校验：名称、账户、转账模板的转入账户。
+    /// 无账户模板会经模板/周期账生成无账户交易，必须在入口拦住。
+    private var saveValidationError: String? {
+        if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return String(localized: "请输入名称")
+        }
+        if selectedAccount == nil { return String(localized: "请选择账户") }
+        if type == .transfer, selectedToAccount == nil {
+            return String(localized: "请选择转入账户")
+        }
+        return nil
+    }
+
     /// 转账模板不使用 分类/成员/商家/项目（见 `TransactionType.allowsTagFields`）。
     /// 模板表单在转账类型下不渲染这四个选择器，但切换类型之前可能已经选过值 —— 落库
     /// 时以类型为准过滤，避免模板本身就带着残留值，再由周期账/模板生成脏交易。
     private func save() {
-        guard !name.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        if let error = saveValidationError {
+            errorMessage = error
+            showErrorAlert = true
+            return
+        }
         guard let l = ledger ?? editing?.ledger ?? appContainer.currentLedger else { return }
 
         if let dup = try? appContainer.templateService.findByName(name, ledger: l, context: modelContext),
