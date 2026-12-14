@@ -13,6 +13,25 @@ protocol TransactionServiceProtocol {
         ledger: Ledger,
         context: NSManagedObjectContext
     ) throws -> (Transaction, Transaction)
+
+    /// 编辑转账时同步对侧腿。主腿约定为转出腿（负金额、源币种）；
+    /// 若主腿尚无 transferGroupId（从非转账改成转账），创建对侧腿并建立分组。
+    func updateTransferCounterpart(
+        for transaction: Transaction,
+        from sourceAccount: Account,
+        to destAccount: Account,
+        amount: Decimal,
+        destAmount: Decimal?,
+        exchangeRate: Decimal?,
+        date: Date,
+        note: String?,
+        ledger: Ledger,
+        context: NSManagedObjectContext
+    ) throws
+
+    /// 把一笔转账改成非转账时，删除对侧腿并清空 transferGroupId。幂等。
+    func removeTransferCounterpart(for transaction: Transaction, context: NSManagedObjectContext) throws
+
     func createRefund(
         for original: Transaction,
         amount: Decimal,

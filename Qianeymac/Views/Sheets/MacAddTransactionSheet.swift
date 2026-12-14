@@ -166,6 +166,8 @@ struct MacAddTransactionSheet: View {
         let initSplitItems: [SplitItemDraft]
         let initIsReimbursable: Bool
         let initPhotoDataList: [Data]
+        var initDestAmount: Decimal = 0
+        var initDestAmountString = "0.00"
 
         if let t = refunding {
             initEditing = nil; initDisplayMode = false
@@ -202,6 +204,16 @@ struct MacAddTransactionSheet: View {
             if let paths = t.photoURLs, !paths.isEmpty {
                 initPhotoDataList = PhotoStorage.load(paths: paths)
             } else { initPhotoDataList = [] }
+            // 编辑跨币种转账时回填转入金额；否则同步对侧腿会把源金额当成转入金额。
+            if t.type == .transfer, t.amount < 0, let gid = t.transferGroupId, let ctx = t.managedObjectContext {
+                let req = NSFetchRequest<Transaction>(entityName: "Transaction")
+                req.predicate = NSPredicate(format: "transferGroupId == %@ AND id != %@", gid as CVarArg, t.id as CVarArg)
+                req.fetchLimit = 1
+                if let paired = try? ctx.fetch(req).first {
+                    initDestAmount = abs(paired.amount)
+                    initDestAmountString = CurrencyFormatter.formatDecimal(amount: initDestAmount, fractionDigits: 2)
+                }
+            }
         } else {
             initEditing = nil; initDisplayMode = false
             initType = .expense; initAmount = 0
@@ -221,6 +233,8 @@ struct MacAddTransactionSheet: View {
         _type = State(initialValue: initType)
         _amount = State(initialValue: initAmount)
         _amountString = State(initialValue: initAmountString)
+        _destAmount = State(initialValue: initDestAmount)
+        _destAmountString = State(initialValue: initDestAmountString)
         _note = State(initialValue: initNote)
         _date = State(initialValue: initDate)
         _selectedAccount = State(initialValue: initAccount)
@@ -1124,14 +1138,15 @@ struct MacAddTransactionSheet: View {
             if type == .transfer || type == .lending {
                 if selectedToAccount == nil { return String(localized: "请选择转入账户") }
             }
+            if type == .transfer, selectedAccount?.id == selectedToAccount?.id {
+                return String(localized: "转出和转入账户不能相同")
+            }
             // 拆分只对支出成立，而 `isSplit` 不随类型切换重置（Toggle 在非支出下隐藏，见
             // `toggleAndSplitRows`）。判定必须带上 `type == .expense`。
             if isSplit && type == .expense, splitTotal != amount {
                 return String(localized: "拆分合计与总额不一致")
             }
-            // 编辑既有跨币种转账时 `destAmount` 没有回填，先只拦住新建；
-            // 编辑场景的转入金额回填另案处理，避免把正常编辑误拦。
-            if editing == nil, type == .transfer, isCrossCurrencyTransfer, destAmount == 0 {
+            if type == .transfer, isCrossCurrencyTransfer, destAmount == 0 {
                 return String(localized: "请输入转入金额")
             }
         }
@@ -1376,12 +1391,66 @@ struct MacAddTransactionSheet: View {
             req.fetchLimit = 1
             guard let t = (try? modelContext.fetch(req))?.first else { errorMessage = String(localized: "交易未找到"); showErrorAlert = true; return }
 
+            // 改成转账：走服务层同步对侧腿（从普通交易转过来时会新建对侧腿）。
+            if type == .transfer, let from = selectedAccount, let to = selectedToAccount {
+                if let oldChildren = t.splitChildren {
+                    for child in Array(oldChildren) { modelContext.delete(child) }
+                }
+                t.isSplitParent = false
+                t.category = nil
+                t.member = nil
+                t.merchant = nil
+                t.project = nil
+                t.reimbursementStatus = .none
+                t.reimbursedById = nil
+                t.lendingDirection = nil
+                t.lendingStatus = .none
+                t.settledByLendingTransactionId = nil
+                t.settledAmount = nil
+                do {
+                    try appContainer.transactionService.updateTransferCounterpart(
+                        for: t, from: from, to: to, amount: amount,
+                        destAmount: isCrossCurrencyTransfer ? destAmount : nil,
+                        exchangeRate: isCrossCurrencyTransfer ? exchangeRate : nil,
+                        date: date, note: note.isEmpty ? nil : note, ledger: ledger, context: modelContext
+                    )
+                    // 两腿照片保持一致
+                    if let oldPaths = t.photoURLs, !oldPaths.isEmpty { PhotoStorage.delete(paths: oldPaths) }
+                    t.photoURLs = photoDataList.isEmpty ? nil : PhotoStorage.save(photoDataList, transactionId: t.id)
+                    if let gid = t.transferGroupId {
+                        let pairReq = NSFetchRequest<Transaction>(entityName: "Transaction")
+                        pairReq.predicate = NSPredicate(format: "transferGroupId == %@ AND id != %@", gid as CVarArg, t.id as CVarArg)
+                        pairReq.fetchLimit = 1
+                        if let paired = try? modelContext.fetch(pairReq).first {
+                            if let oldPaths = paired.photoURLs, !oldPaths.isEmpty { PhotoStorage.delete(paths: oldPaths) }
+                            paired.photoURLs = photoDataList.isEmpty ? nil : PhotoStorage.save(photoDataList, transactionId: paired.id)
+                        }
+                    }
+                    t.modifiedAt = Date.now
+                    try modelContext.save()
+                    isEditing = false
+                    NotificationCenter.default.post(name: .transactionDidChange, object: nil)
+                } catch {
+                    errorMessage = error.localizedDescription
+                    showErrorAlert = true
+                }
+                return
+            }
+
+            // 从转账改成非转账：先删掉对侧腿，避免留下孤儿/单边转账。
+            if existing.type == .transfer, existing.transferGroupId != nil {
+                do { try appContainer.transactionService.removeTransferCounterpart(for: t, context: modelContext) }
+                catch { errorMessage = error.localizedDescription; showErrorAlert = true; return }
+            }
+
             // Basic fields
             t.type = type
             // 退款 amount 符号约定与普通交易相反，传 isRefund 让 signedAmount 跳过符号翻转
             t.amount = signingAmount(isRefund: t.refundGroupId != nil)
             t.note = note.isEmpty ? nil : note
-            t.date = date; t.account = selectedAccount; t.toAccount = selectedToAccount
+            t.date = date; t.account = selectedAccount
+            // 转账/借贷才有转入账户；普通收支不携带旧转账残留的 toAccount。
+            t.toAccount = type == .lending ? selectedToAccount : nil
             t.category = type.allowsTagFields ? selectedCategory : nil
             t.member = type.allowsTagFields ? selectedMember : nil
             t.merchant = type.allowsTagFields ? selectedMerchant : nil

@@ -88,6 +88,21 @@ struct RecurringServiceImpl: RecurringServiceProtocol {
         var didInsert = false
         for rule in rules {
             guard let template = rule.template else { continue }
+            // 账户已被删除（模板关系被 Nullify）或转账缺转入账户时，生成出来只会是
+            // 无账户/单边交易。周期账没有交互入口可补救，必须在生成侧拦住。
+            guard let account = template.account else {
+                DiagnosticLog.log("RecurringService: rule \(rule.id.uuidString.prefix(8)) 的模板没有账户，跳过生成")
+                continue
+            }
+            guard template.amount != 0 else {
+                DiagnosticLog.log("RecurringService: rule \(rule.id.uuidString.prefix(8)) 的模板金额为 0，跳过生成")
+                continue
+            }
+            let toAccount = template.toAccount
+            if template.type == .transfer, toAccount == nil {
+                DiagnosticLog.log("RecurringService: rule \(rule.id.uuidString.prefix(8)) 的转账模板没有转入账户，跳过生成")
+                continue
+            }
             guard var nextDate = rule.nextGenerateDate else { continue }
 
             while nextDate <= now {
@@ -127,7 +142,7 @@ struct RecurringServiceImpl: RecurringServiceProtocol {
                 let transaction = Transaction(
                     type: template.type, amount: signedAmt,
                     currencyCode: template.currencyCode, note: template.note, date: nextDate,
-                    tags: template.tags, account: template.account, toAccount: template.toAccount,
+                    tags: template.tags, account: account, toAccount: toAccount,
                     category: allowsTagFields ? template.category : nil, member: allowsTagFields ? template.member : nil,
                     merchant: allowsTagFields ? template.merchant : nil, project: allowsTagFields ? template.project : nil, context: context
                 )

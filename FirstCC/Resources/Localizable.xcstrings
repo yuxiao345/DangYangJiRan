@@ -13977,6 +13977,23 @@
         }
       }
     },
+    "转出和转入账户不能相同" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The source and destination accounts must be different"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "转出和转入账户不能相同"
+          }
+        }
+      }
+    },
     "请选择账户" : {
       "extractionState" : "manual",
       "localizations" : {

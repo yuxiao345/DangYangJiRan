@@ -126,7 +126,7 @@ struct AddEditRecurringView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") { save() }.disabled(name.isEmpty)
+                    Button("保存") { save() }.disabled(saveValidationError != nil)
                 }
             }
             .task { loadData(); prefillEditing() }
@@ -270,12 +270,33 @@ struct AddEditRecurringView: View {
         }
     }
 
+    /// 周期账保存前的统一校验：名称、金额、账户、转账模板的转入账户。
+    /// 周期账保存后会立即生成交易，无账户/单边转账模板必须在入口拦住。
+    private var saveValidationError: String? {
+        if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return String(localized: "请输入名称")
+        }
+        if amount == 0 { return String(localized: "请输入金额") }
+        if selectedAccount == nil { return String(localized: "请选择账户") }
+        if type == .transfer {
+            if selectedToAccount == nil { return String(localized: "请选择转入账户") }
+            if selectedAccount?.id == selectedToAccount?.id {
+                return String(localized: "转出和转入账户不能相同")
+            }
+        }
+        return nil
+    }
+
     /// 转账周期账不使用 分类/成员/商家/项目（见 `TransactionType.allowsTagFields`）。
     /// 表单在转账类型下不渲染这四个选择器，但切换类型之前可能已经选过值 —— 落库时以类型
     /// 为准过滤，否则模板会带着分类图标出现在模板列表里，而模板表单对转账不渲染它们，
     /// 用户无从改掉。
     private func save() {
         guard let ledger = effectiveLedger else { return }
+        if let error = saveValidationError {
+            errorMessage = error
+            return
+        }
         if let dup = try? appContainer.templateService.findByName(name, ledger: ledger, context: modelContext),
            dup.id != editingRule?.template?.id {
             errorMessage = String(localized: "同名周期账「\(name)」已存在")

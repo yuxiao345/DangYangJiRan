@@ -120,6 +120,103 @@ final class TransactionServiceTests: CoreDataTestCase {
         XCTAssertEqual(inflow.currencyCode, "USD")
     }
 
+    // MARK: - updateTransferCounterpart
+
+    /// 编辑同币种转账：两条腿金额同步，分组不变。
+    func test_updateTransferCounterpart_sameCurrency_updatesBothLegs() throws {
+        let ledger = context.makeLedger()
+        let cash = context.makeAccount("现金", ledger: ledger)
+        let card = context.makeAccount("储蓄卡", ledger: ledger, type: .debitCard)
+        let (outflow, inflow) = try service.createTransfer(
+            from: cash, to: card, amount: 1000, date: Date(), note: nil,
+            ledger: ledger, context: context
+        )
+        let gid = try XCTUnwrap(outflow.transferGroupId)
+
+        try service.updateTransferCounterpart(
+            for: outflow, from: cash, to: card, amount: 2000, destAmount: nil,
+            exchangeRate: nil, date: Date(), note: "改了金额", ledger: ledger, context: context
+        )
+
+        XCTAssertEqual(outflow.amount, -2000)
+        XCTAssertEqual(inflow.amount, 2000)
+        XCTAssertEqual(outflow.transferGroupId, gid)
+        XCTAssertEqual(inflow.transferGroupId, gid)
+        XCTAssertEqual(inflow.account, card)
+        XCTAssertEqual(inflow.toAccount, cash)
+    }
+
+    /// 编辑跨币种转账：对侧腿必须使用 destAmount，不能拿源金额顶替。
+    func test_updateTransferCounterpart_crossCurrency_usesDestAmount() throws {
+        let ledger = context.makeLedger()
+        let cny = context.makeAccount("人民币账户", ledger: ledger, currencyCode: "CNY")
+        let usd = context.makeAccount("美元账户", ledger: ledger, currencyCode: "USD")
+        let (outflow, inflow) = try service.createTransfer(
+            from: cny, to: usd, amount: 7000, destAmount: 100, date: Date(), note: nil,
+            ledger: ledger, context: context
+        )
+
+        try service.updateTransferCounterpart(
+            for: outflow, from: cny, to: usd, amount: 8000, destAmount: 120,
+            exchangeRate: nil, date: Date(), note: nil, ledger: ledger, context: context
+        )
+
+        XCTAssertEqual(outflow.amount, -8000)
+        XCTAssertEqual(outflow.currencyCode, "CNY")
+        XCTAssertEqual(inflow.amount, 120, "对侧腿应使用 destAmount")
+        XCTAssertEqual(inflow.currencyCode, "USD")
+        XCTAssertEqual(inflow.account, usd)
+        XCTAssertEqual(inflow.toAccount, cny)
+    }
+
+    /// 从普通交易改成转账：自动创建对侧腿并建立 transferGroupId。
+    func test_updateTransferCounterpart_fromNonTransfer_createsCounterpart() throws {
+        let ledger = context.makeLedger()
+        let cash = context.makeAccount("现金", ledger: ledger)
+        let card = context.makeAccount("储蓄卡", ledger: ledger)
+        let tx = Transaction(type: .expense, amount: -500, date: Date(), account: cash, context: context)
+        try service.createTransaction(tx, ledger: ledger, context: context)
+
+        try service.updateTransferCounterpart(
+            for: tx, from: cash, to: card, amount: 500, destAmount: nil,
+            exchangeRate: nil, date: Date(), note: "改成转账", ledger: ledger, context: context
+        )
+
+        XCTAssertEqual(tx.type, .transfer)
+        XCTAssertEqual(tx.amount, -500)
+        XCTAssertEqual(tx.account, cash)
+        XCTAssertEqual(tx.toAccount, card)
+        let gid = try XCTUnwrap(tx.transferGroupId)
+
+        let req = NSFetchRequest<Transaction>(entityName: "Transaction")
+        req.predicate = NSPredicate(format: "transferGroupId == %@ AND id != %@", gid as CVarArg, tx.id as CVarArg)
+        let counterparts = try context.fetch(req)
+        XCTAssertEqual(counterparts.count, 1)
+        XCTAssertEqual(counterparts.first?.amount, 500)
+        XCTAssertEqual(counterparts.first?.account, card)
+        XCTAssertEqual(counterparts.first?.toAccount, cash)
+    }
+
+    /// 转账改成非转账：删除对侧腿并清空分组。
+    func test_removeTransferCounterpart_deletesCounterpartAndClearsGroup() throws {
+        let ledger = context.makeLedger()
+        let cash = context.makeAccount("现金", ledger: ledger)
+        let card = context.makeAccount("储蓄卡", ledger: ledger)
+        let (outflow, _) = try service.createTransfer(
+            from: cash, to: card, amount: 1000, date: Date(), note: nil,
+            ledger: ledger, context: context
+        )
+        let gid = try XCTUnwrap(outflow.transferGroupId)
+
+        try service.removeTransferCounterpart(for: outflow, context: context)
+
+        XCTAssertNil(outflow.transferGroupId)
+        XCTAssertNil(outflow.toAccount)
+        let req = NSFetchRequest<Transaction>(entityName: "Transaction")
+        req.predicate = NSPredicate(format: "transferGroupId == %@", gid as CVarArg)
+        XCTAssertEqual(try context.fetch(req).count, 0)
+    }
+
     // MARK: - createRefund
 
     /// 退款：expense 类型退款是 +（抵消支出）

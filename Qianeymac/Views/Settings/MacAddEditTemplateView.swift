@@ -192,6 +192,9 @@ struct MacAddEditTemplateView: View {
         if type == .transfer, selectedToAccount == nil {
             return String(localized: "请选择转入账户")
         }
+        if type == .transfer, selectedAccount?.id == selectedToAccount?.id {
+            return String(localized: "转出和转入账户不能相同")
+        }
         return nil
     }
 

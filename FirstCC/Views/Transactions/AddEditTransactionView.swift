@@ -2109,12 +2109,13 @@ struct AddEditTransactionView: View {
         if type == .transfer || type == .lending {
             if selectedToAccount == nil { return String(localized: "请选择转入账户") }
         }
+        if type == .transfer, selectedAccount?.id == selectedToAccount?.id {
+            return String(localized: "转出和转入账户不能相同")
+        }
         if isSplit && type == .expense, splitTotal != amount {
             return String(localized: "拆分合计与总额不一致")
         }
-        // 编辑既有跨币种转账时 `destAmount` 没有回填，先只拦住新建；
-        // 编辑场景的转入金额回填另案处理，避免把正常编辑误拦。
-        if editing == nil, type == .transfer, isCrossCurrencyTransfer, destAmount == 0 {
+        if type == .transfer, isCrossCurrencyTransfer, destAmount == 0 {
             return String(localized: "请输入转入金额")
         }
         return nil
@@ -2153,6 +2154,16 @@ struct AddEditTransactionView: View {
         date = t.date
         selectedAccount = t.account
         selectedToAccount = t.toAccount
+        // 编辑跨币种转账时回填转入金额；否则更新对侧腿会把源金额当成转入金额。
+        if t.type == .transfer, t.amount < 0, let gid = t.transferGroupId {
+            let pairReq = NSFetchRequest<Transaction>(entityName: "Transaction")
+            pairReq.predicate = NSPredicate(format: "transferGroupId == %@ AND id != %@", gid as CVarArg, t.id as CVarArg)
+            pairReq.fetchLimit = 1
+            if let paired = try? modelContext.fetch(pairReq).first {
+                destAmount = abs(paired.amount)
+                destInput.seed(CurrencyFormatter.decimalFormatter.string(from: destAmount as NSDecimalNumber) ?? "\(destAmount)")
+            }
+        }
         selectedCurrencyCode = t.currencyCode
         if let rate = t.exchangeRateValue { exchangeRate = Decimal(rate) }
         selectedCategory = t.category
@@ -2480,13 +2491,56 @@ struct AddEditTransactionView: View {
             }
         }
 
+        // 改成转账：走服务层同步对侧腿（从普通交易转过来时会新建对侧腿）。
+        if type == .transfer, let from = selectedAccount, let to = selectedToAccount {
+            t.isSplitParent = false
+            t.category = nil
+            t.member = nil
+            t.merchant = nil
+            t.project = nil
+            t.reimbursementStatus = ReimbursementStatus.none
+            t.reimbursedById = nil
+            t.lendingDirection = nil
+            t.lendingStatus = .none
+            t.settledByLendingTransactionId = nil
+            t.settledAmount = nil
+            try appContainer.transactionService.updateTransferCounterpart(
+                for: t, from: from, to: to, amount: amount,
+                destAmount: isCrossCurrencyTransfer ? destAmount : nil,
+                exchangeRate: isCrossCurrencyTransfer ? exchangeRate : nil,
+                date: date, note: note.isEmpty ? nil : note, ledger: ledger, context: modelContext
+            )
+            // 两腿照片保持一致
+            if let oldPaths = t.photoURLs, !oldPaths.isEmpty { PhotoStorage.delete(paths: oldPaths) }
+            t.photoURLs = photoDataList.isEmpty ? nil : PhotoStorage.save(photoDataList, transactionId: t.id)
+            if let gid = t.transferGroupId {
+                let pairReq = NSFetchRequest<Transaction>(entityName: "Transaction")
+                pairReq.predicate = NSPredicate(format: "transferGroupId == %@ AND id != %@", gid as CVarArg, t.id as CVarArg)
+                pairReq.fetchLimit = 1
+                if let paired = try? modelContext.fetch(pairReq).first {
+                    if let oldPaths = paired.photoURLs, !oldPaths.isEmpty { PhotoStorage.delete(paths: oldPaths) }
+                    paired.photoURLs = photoDataList.isEmpty ? nil : PhotoStorage.save(photoDataList, transactionId: paired.id)
+                }
+            }
+            t.modifiedAt = Date.now
+            try modelContext.save()
+            NotificationCenter.default.post(name: .transactionDidChange, object: nil)
+            return
+        }
+
+        // 从转账改成非转账：先删掉对侧腿，避免留下孤儿/单边转账。
+        if original.type == .transfer, original.transferGroupId != nil {
+            try appContainer.transactionService.removeTransferCounterpart(for: t, context: modelContext)
+        }
+
         t.type = type
         // 退款 amount 符号约定与普通交易相反，传 isRefund 让 signedAmount 跳过符号翻转
         t.amount = signingAmount(isRefund: t.refundGroupId != nil)
         t.note = note.isEmpty ? nil : note
         t.date = date
         t.account = selectedAccount
-        t.toAccount = selectedToAccount
+        // 转账/借贷才有转入账户；普通收支不携带旧转账残留的 toAccount。
+        t.toAccount = type == .lending ? selectedToAccount : nil
         t.category = type.allowsTagFields ? selectedCategory : nil
         t.member = type.allowsTagFields ? selectedMember : nil
         t.merchant = type.allowsTagFields ? selectedMerchant : nil
@@ -2542,27 +2596,6 @@ struct AddEditTransactionView: View {
         }
         t.photoURLs = photoDataList.isEmpty ? nil : PhotoStorage.save(photoDataList, transactionId: t.id)
         t.modifiedAt = Date.now
-
-        // Update paired transfer record (transfers create two linked records)
-        if t.type == .transfer, let gid = t.transferGroupId {
-            let pairedReq = NSFetchRequest<Transaction>(entityName: "Transaction")
-            pairedReq.predicate = NSPredicate(format: "transferGroupId == %@ AND id != %@", gid as CVarArg, t.id as CVarArg)
-            if let paired = try? modelContext.fetch(pairedReq).first {
-                paired.amount = abs(t.amount)  // opposite sign: main is negative, paired is positive
-                paired.date = date
-                paired.note = note.isEmpty ? nil : note
-                paired.account = selectedToAccount
-                paired.toAccount = selectedAccount
-                if let oldPaths = paired.photoURLs, !oldPaths.isEmpty {
-                    PhotoStorage.delete(paths: oldPaths)
-                }
-                paired.photoURLs = photoDataList.isEmpty ? nil : PhotoStorage.save(photoDataList, transactionId: paired.id)
-                paired.modifiedAt = Date.now
-                if let destCurrency = selectedToAccount?.effectiveCurrencyCode {
-                    paired.currencyCode = destCurrency
-                }
-            }
-        }
 
         try modelContext.save()
         NotificationCenter.default.post(name: .transactionDidChange, object: nil)

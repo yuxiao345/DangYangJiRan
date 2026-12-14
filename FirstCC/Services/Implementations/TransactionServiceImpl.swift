@@ -55,6 +55,118 @@ struct TransactionServiceImpl: TransactionServiceProtocol {
         return (outflow, inflow)
     }
 
+    func updateTransferCounterpart(
+        for transaction: Transaction,
+        from sourceAccount: Account,
+        to destAccount: Account,
+        amount: Decimal,
+        destAmount: Decimal?,
+        exchangeRate: Decimal?,
+        date: Date,
+        note: String?,
+        ledger: Ledger,
+        context: NSManagedObjectContext
+    ) throws {
+        let groupID: UUID
+        if let existing = transaction.transferGroupId {
+            groupID = existing
+        } else {
+            groupID = UUID()
+            transaction.transferGroupId = groupID
+        }
+
+        // 主腿（转出）：负金额、源币种。调用方负责类型/账户的合法性。
+        transaction.type = .transfer
+        transaction.account = sourceAccount
+        transaction.toAccount = destAccount
+        transaction.amount = -abs(amount)
+        transaction.date = date
+        transaction.note = note
+        transaction.transferGroupId = groupID
+        transaction.ledger = ledger
+        transaction.isSplitParent = false
+        transaction.category = nil
+        transaction.member = nil
+        transaction.merchant = nil
+        transaction.project = nil
+        transaction.reimbursementStatus = .none
+        transaction.reimbursedById = nil
+        transaction.lendingDirection = nil
+        transaction.lendingStatus = .none
+        transaction.settledByLendingTransactionId = nil
+        transaction.settledAmount = nil
+        transaction.modifiedAt = Date.now
+        applyCurrency(
+            to: transaction,
+            currencyCode: sourceAccount.effectiveCurrencyCode,
+            exchangeRate: exchangeRate,
+            ledgerCurrencyCode: ledger.defaultCurrencyCode
+        )
+
+        // 对侧腿（转入）：正金额、目标币种；跨币种用 destAmount，同币种用 amount。
+        let request = NSFetchRequest<Transaction>(entityName: "Transaction")
+        request.predicate = NSPredicate(
+            format: "transferGroupId == %@ AND id != %@",
+            groupID as CVarArg, transaction.id as CVarArg
+        )
+        request.fetchLimit = 1
+        let counterpart: Transaction
+        if let existing = try context.fetch(request).first {
+            counterpart = existing
+        } else {
+            counterpart = Transaction(type: .transfer, amount: 0, context: context)
+        }
+
+        counterpart.type = .transfer
+        counterpart.account = destAccount
+        counterpart.toAccount = sourceAccount
+        counterpart.amount = abs(destAmount ?? amount)
+        counterpart.date = date
+        counterpart.note = note
+        counterpart.transferGroupId = groupID
+        counterpart.ledger = ledger
+        counterpart.isSplitParent = false
+        counterpart.category = nil
+        counterpart.member = nil
+        counterpart.merchant = nil
+        counterpart.project = nil
+        counterpart.reimbursementStatus = .none
+        counterpart.reimbursedById = nil
+        counterpart.lendingDirection = nil
+        counterpart.lendingStatus = .none
+        counterpart.settledByLendingTransactionId = nil
+        counterpart.settledAmount = nil
+        counterpart.modifiedAt = Date.now
+        // 对侧腿的 convertedAmount 没有可靠汇率来源，保持与 createTransfer 一致：
+        // 以自身币种金额作为账本金额（exchangeRate=0 → convertedAmount=nil）。
+        applyCurrency(
+            to: counterpart,
+            currencyCode: destAccount.effectiveCurrencyCode,
+            exchangeRate: nil,
+            ledgerCurrencyCode: ledger.defaultCurrencyCode
+        )
+
+        try context.save()
+        NotificationCenter.default.post(name: .transactionDidChange, object: nil)
+    }
+
+    func removeTransferCounterpart(for transaction: Transaction, context: NSManagedObjectContext) throws {
+        guard let groupID = transaction.transferGroupId else { return }
+        let request = NSFetchRequest<Transaction>(entityName: "Transaction")
+        request.predicate = NSPredicate(
+            format: "transferGroupId == %@ AND id != %@",
+            groupID as CVarArg, transaction.id as CVarArg
+        )
+        if let counterpart = try context.fetch(request).first {
+            context.delete(counterpart)
+        }
+        transaction.transferGroupId = nil
+        transaction.toAccount = nil
+        transaction.modifiedAt = Date.now
+        try context.save()
+        NotificationCenter.default.post(name: .transactionDidChange, object: nil)
+    }
+
     func createRefund(
         for original: Transaction,
         amount: Decimal,
