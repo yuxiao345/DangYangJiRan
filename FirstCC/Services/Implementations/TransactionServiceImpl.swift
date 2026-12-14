@@ -173,6 +173,10 @@ struct TransactionServiceImpl: TransactionServiceProtocol {
         date: Date?,
         context: NSManagedObjectContext
     ) throws -> Transaction {
+        // 原交易账户被删除（Nullify）后，退款会复制出无账户记录；这里直接拒绝。
+        guard original.account != nil else {
+            throw TransactionError.missingAccountForRefund
+        }
         let absAmount = abs(amount)
         // 累计退款校验：本次 + 已退总额 ≤ 原交易 abs(金额)
         // 防止多笔退款累计超过原交易（导致余额异常、净支出变负）
@@ -503,11 +507,14 @@ struct TransactionServiceImpl: TransactionServiceProtocol {
 
 enum TransactionError: LocalizedError {
     case refundExceedsRemaining(remaining: Decimal, currencyCode: String)
+    case missingAccountForRefund
 
     var errorDescription: String? {
         switch self {
         case .refundExceedsRemaining(let remaining, let currencyCode):
             return String(localized: "退款金额超过剩余可退金额 \(remaining.formatted(.currency(code: currencyCode)))")
+        case .missingAccountForRefund:
+            return String(localized: "原交易账户已删除，无法退款")
         }
     }
 }

@@ -219,6 +219,23 @@ final class TransactionServiceTests: CoreDataTestCase {
 
     // MARK: - createRefund
 
+    /// 原交易账户已删除时拒绝退款，避免生成无账户退款。
+    func test_createRefund_missingOriginalAccount_throws() throws {
+        let ledger = context.makeLedger()
+        let account = context.makeAccount("现金", ledger: ledger)
+        let original = context.makeTransaction(amount: -500, account: account, ledger: ledger)
+        original.account = nil
+
+        XCTAssertThrowsError(
+            try service.createRefund(for: original, amount: 100, date: nil, context: context)
+        ) { error in
+            guard let txError = error as? TransactionError,
+                  case .missingAccountForRefund = txError else {
+                return XCTFail("expected missingAccountForRefund, got \(error)")
+            }
+        }
+    }
+
     /// 退款：expense 类型退款是 +（抵消支出）
     func test_createRefund_expense_makesPositiveAmount() throws {
         let ledger = context.makeLedger()

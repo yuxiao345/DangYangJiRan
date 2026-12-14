@@ -13977,6 +13977,40 @@
         }
       }
     },
+    "原交易账户已删除，无法退款" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The original transaction's account was deleted; cannot refund"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "原交易账户已删除，无法退款"
+          }
+        }
+      }
+    },
+    "请先获取汇率" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fetch the exchange rate first"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请先获取汇率"
+          }
+        }
+      }
+    },
     "转出和转入账户不能相同" : {
       "extractionState" : "manual",
       "localizations" : {

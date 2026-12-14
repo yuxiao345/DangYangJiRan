@@ -1133,6 +1133,9 @@ struct MacAddTransactionSheet: View {
     /// 退款单沿用原交易账户，不要求表单里再选账户/转入账户。
     private var saveValidationError: String? {
         if amount == 0 { return String(localized: "请输入金额") }
+        if let original = refundingOriginal, original.account == nil {
+            return String(localized: "原交易账户已删除，无法退款")
+        }
         if refundingOriginal == nil {
             if selectedAccount == nil { return String(localized: "请选择账户") }
             if type == .transfer || type == .lending {
@@ -1140,6 +1143,11 @@ struct MacAddTransactionSheet: View {
             }
             if type == .transfer, selectedAccount?.id == selectedToAccount?.id {
                 return String(localized: "转出和转入账户不能相同")
+            }
+            // 外币收支没有汇率时不能保存：applyCurrency 会把 convertedAmount 清 0，
+            // ledgerAmount 回退成外币金额，报表按 1:1 计入。
+            if type != .transfer, activeCurrency != ledgerCurrencyCode, (exchangeRate ?? 0) == 0 {
+                return String(localized: "请先获取汇率")
             }
             // 拆分只对支出成立，而 `isSplit` 不随类型切换重置（Toggle 在非支出下隐藏，见
             // `toggleAndSplitRows`）。判定必须带上 `type == .expense`。
@@ -1162,6 +1170,9 @@ struct MacAddTransactionSheet: View {
 
     private func applyTemplate(_ tpl: TransactionTemplate) {
         type = tpl.type; amount = abs(tpl.amount)
+        // 模板不携带拆分状态；不清掉会把上一个表单的拆分明细带进来。
+        isSplit = false
+        splitItems = []
         amountString = CurrencyFormatter.formatDecimal(amount: abs(tpl.amount), fractionDigits: 2)
         note = tpl.note ?? ""; selectedAccount = tpl.account; selectedToAccount = tpl.toAccount
         selectedCategory = tpl.category; selectedMember = tpl.member

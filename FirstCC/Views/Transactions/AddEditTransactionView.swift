@@ -2112,6 +2112,11 @@ struct AddEditTransactionView: View {
         if type == .transfer, selectedAccount?.id == selectedToAccount?.id {
             return String(localized: "转出和转入账户不能相同")
         }
+        // 外币收支没有汇率时不能保存：applyCurrency 会把 convertedAmount 清 0，
+        // ledgerAmount 回退成外币金额，报表按 1:1 计入。
+        if type != .transfer, needsExchangeRate, (exchangeRate ?? 0) == 0 {
+            return String(localized: "请先获取汇率")
+        }
         if isSplit && type == .expense, splitTotal != amount {
             return String(localized: "拆分合计与总额不一致")
         }
@@ -2213,6 +2218,9 @@ struct AddEditTransactionView: View {
     private func applyTemplate(_ template: TransactionTemplate) {
         collapseNumpad()
         type = template.type
+        // 模板不携带拆分状态；不清掉会把上一个表单的拆分明细带进来。
+        isSplit = false
+        splitItems = []
         amount = template.amount
         note = template.note ?? ""
         selectedAccount = template.account
